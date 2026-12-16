@@ -227,9 +227,23 @@ write_expression :: proc(visit_data: ^Visit_Data, sb: ^strings.Builder, expressi
 			strings.write_byte(sb, ' ');
 			write_expression(visit_data, sb, derived.expr, 0);
 		}
-		case ^ast.Inline_Asm_Expr: {
+		case ^ast.Asm_Template: {
 			panic("Not implemented");
+			/*template := derived;
+			strings.write_string(sb, "asm() -> () [] ");
+			strings.write_string(sb, "\n");
+			strings.write_string(sb, "specs:\n");
+			for spec in template.specs {
+				fmt.sbprintf(sb, "%s -> %s\n", spec.name.name, spec.tied_name.name);
+			}
+			strings.write_string(sb, "clobbers:\n");
+			for clobber in template.clobbers {
+				fmt.sbprintf(sb, "%s", clobber.name);
+			}*/
 		}
+		/*case ^ast.Inline_Asm_Expr: {
+			panic("Not implemented");
+		}*/
 
 		case ^ast.Proc_Group: {
 			panic("Not implemented");

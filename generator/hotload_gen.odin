@@ -73,6 +73,7 @@ Visit_Data :: struct {
 	hotload_proc_names: [dynamic]string,
 	hotload_procs_to_write: [dynamic]Proc_To_Write,
 	other_proc_signatures:   map[string]Proc_Signature,
+	other_asm_signatures:    map[string]Asm_Signature,
 	all_type_declarations: map[string]Type_Declaration,
 	global_variables: map[string]Global_Variable_Declaration,
 	when_trees: [dynamic]When_Tree,
@@ -114,6 +115,17 @@ Proc_Signature :: struct {
 	is_generic: bool,
 	wrapped: bool,
 	attributes: []^ast.Attribute,
+	file_src: string,
+}
+
+Asm_Signature :: struct {
+	name: string,
+	type_string: string,
+	type: ^ast.Proc_Type,
+	template_string: string,
+	template: ^ast.Asm_Template,
+	type_references_have_been_added: bool,
+	//is_generic: bool,
 	file_src: string,
 }
 
@@ -272,6 +284,20 @@ add_references_in_proc_attributes :: proc(visit_data: ^Visit_Data, proc_signatur
 			}
 		}
 	}
+}
+
+add_other_asm_signature :: proc(visit_data: ^Visit_Data, name: string, template: ^ast.Asm_Template) {
+	type := template.type;
+	type_string := visit_data.current_file_src[type.pos.offset:type.end.offset];
+	template_string := visit_data.current_file_src[template.pos.offset:template.end.offset];
+	visit_data.other_asm_signatures[name] = Asm_Signature {
+		name = name,
+		type_string = type_string,
+		type = type,
+		template_string = template_string,
+		template = template,
+		file_src = visit_data.current_file_src,
+	};
 }
 
 add_other_proc_signature :: proc(visit_data: ^Visit_Data, name: string, proc_lit: ^ast.Proc_Lit, attributes: [dynamic]^ast.Attribute) {
@@ -1021,6 +1047,15 @@ visit_value_declaration_and_add_references :: proc(visitor: ^ast.Visitor, any_no
 
 			return nil;
 		}
+		case ^ast.Asm_Template: {
+				
+		}
+		case ^ast.Asm_Spec: {
+			return nil;
+		}
+		case ^ast.Asm_Instruction: {
+			return nil;
+		}
 		case ^ast.Union_Type: {}
 		case ^ast.Basic_Lit: {}
 		case ^ast.Comp_Lit: {
@@ -1081,7 +1116,7 @@ visit_value_declaration_and_add_references :: proc(visitor: ^ast.Visitor, any_no
 		case ^ast.Implicit_Selector_Expr: {
 			// TODO: What to do?
 			return nil;
-		}
+		}	
 		case: {
 			log.errorf("Unhandled Value declaration node %v. %v\n", reflect.union_variant_typeid(any_node.derived), any_node.pos);
 		}
@@ -2007,7 +2042,6 @@ main :: proc() {
 					else {
 						value := vd.values[index];
 						if proc_lit, is_proc := value.derived_expr.(^ast.Proc_Lit); is_proc {
-
 							//fmt.printf("%s is a proc literal\n", name);
 							body := proc_lit.body;
 							if body != nil {
@@ -2031,6 +2065,15 @@ main :: proc() {
 								else if len(name) > 0 && name != "main" {
 									add_other_proc_signature(visit_data, name, proc_lit, vd.attributes);
 								}
+							}
+						}
+						else if asm_lit, is_asm := value.derived_expr.(^ast.Asm_Template); is_asm {
+							if do_hotload {
+								visit_data.failed = true;								
+								log.errorf("Asm procs can not be hotloaded. %v.\n%s\n", vd.pos, visit_data.current_file_src[vd.pos.offset:vd.end.offset]);
+							}
+							else {
+								add_other_asm_signature(visit_data, name, asm_lit);
 							}
 						}
 						else {
@@ -2361,6 +2404,15 @@ main :: proc() {
 				}
 				continue;
 			}
+			if asm_signature, ok := &visit_data.other_asm_signatures[ident]; ok {
+				log.infof("%s is referencing a asm proc!\n", ident);
+				set_found_and_handled(&visit_data, ident);
+				if !asm_signature.type_references_have_been_added {
+					asm_signature.type_references_have_been_added = true;
+					ast.walk(&value_decl_add_references_visitor, &asm_signature.type.node);
+				}
+				continue;
+			}
 
 			if imp, ok := &visit_data.packages[ident]; ok {
 				set_found_and_handled(&visit_data, ident);
@@ -2499,6 +2551,11 @@ main :: proc() {
 				}
 			}
 		}
+		for name, &asm_signature in visit_data.other_asm_signatures {
+			if name in visit_data.referenced_identifiers {
+				fmt.sbprintf(&sb, "{0} :: {1}\n", asm_signature.name, asm_signature.template_string);
+			}
+		}
 		strings.write_byte(&sb, '\n');
 		strings.write_string(&sb, "// Referenced Global variables\n");
 		for name, global_variable in visit_data.global_variables {
@@ -2544,7 +2601,7 @@ main :: proc() {
 				fmt.sbprintf(&sb, "%s = auto_cast proc_map[\"", proc_signature.name);
 				fmt.sbprintf(&sb, "%s\"]; /* %s */\n", proc_signature.name, proc_signature.type_string);
 			}
-		}
+		}		
 		strings.write_string(&sb, "\n\t// Global Variables\n");
 		for name, global_variable in visit_data.global_variables {
 			if name in visit_data.referenced_identifiers {
@@ -2721,7 +2778,7 @@ hotload_command_line_defines := []Hotload_Command_Line_Define {
 		for name, proc_signature in visit_data.other_proc_signatures {
 			if proc_signature.is_generic do continue;
 			fmt.sbprintf(&loader_sb, "\t\"{0}\" = rawptr({0}),\n", proc_signature.name);
-		}
+		}		
 		strings.write_string(&loader_sb, "\t// Global variable pointers\n");
 		for name, global_variable in visit_data.global_variables {
 			fmt.sbprintf(&loader_sb, "\t\"{0}\" = rawptr(&{0}),\n", name);
